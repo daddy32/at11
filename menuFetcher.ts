@@ -10,8 +10,8 @@ import { IParser } from "./parsers/IParser";
 import { SME_PDF_TEXT_PREFIX, SME_TAVILY_MARKDOWN_PREFIX } from "./parsers/sme";
 import { sanitizeUrl, isValidUrl } from "./parsers/parserUtil";
 import NodeCache from "node-cache";
-import { fetchSmeTavilyMarkdown } from "./smeTavilyFetcher";
-import { fetchSvadbyKariPatronkaMenu } from "./svadbyKariFeedFetcher";
+import { fetchSmeTavilyMarkdown } from "./fetchers/smeTavilyFetcher";
+import { fetchSvadbyKariPatronkaMenu } from "./fetchers/svadbyKariFeedFetcher";
 
 export interface IMenuResult {
     timestamp: Date;

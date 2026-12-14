@@ -13,6 +13,7 @@ Locations
 - Shared server and frontend code stay in the project root.
 - Location-specific metadata lives in `locations/`.
 - Location-specific parsers live in `parsers/<slug>/`.
+- Alternative menu source fetchers (Tavily extract, Instagram feeds) live in `fetchers/`.
 
 
 Fork of at11 by Erni.

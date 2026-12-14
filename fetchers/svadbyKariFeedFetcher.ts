@@ -1,6 +1,6 @@
 import Axios from "axios";
 
-import { getDateRegex } from "./parsers/parserUtil";
+import { getDateRegex } from "../parsers/parserUtil";
 
 const feedUrl = "https://www.svadbykari.sk/instagram-feed.php";
 const expectedUsername = "svadbyakari";
