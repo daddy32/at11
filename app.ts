@@ -120,6 +120,27 @@ app.get("/menu/:id", (req, res) => {
         }
     });
 });
+
+function exitOnFatalError(message: string, error: unknown): void {
+    console.error(message, error);
+    process.exit(1);
+}
+
+process.on("uncaughtException", error => exitOnFatalError("Uncaught exception, exiting:", error));
+process.on("unhandledRejection", reason => exitOnFatalError("Unhandled promise rejection, exiting:", reason));
+
 const server = app.listen(config.port, () => {
   console.info("Done, listening on", server.address());
+});
+
+server.on("error", (error: NodeJS.ErrnoException) => {
+    if (error.code === "EADDRINUSE") {
+        console.error(
+            `Port ${config.port} is already in use. Stop the other instance (an earlier debug session or 'npm start') ` +
+            "or start with the PORT environment variable set to a free port."
+        );
+    } else {
+        console.error("Server failed to start:", error);
+    }
+    process.exit(1);
 });
