@@ -1,6 +1,9 @@
 import * as appInsights from "applicationinsights";
 import express from "express";
+import * as fs from "fs";
 import hbs from "hbs";
+import * as os from "os";
+import * as path from "path";
 
 import { createStartupCache } from "./cacheFactory";
 import { Config } from "./config";
@@ -121,8 +124,26 @@ app.get("/menu/:id", (req, res) => {
     });
 });
 
-function exitOnFatalError(message: string, error: unknown): void {
-    console.error(message, error);
+const fatalLogPath = path.join(os.tmpdir(), "at11-fatal.log");
+
+function exitOnFatalError(message: string, error?: unknown): void {
+    const detail = error === undefined
+        ? ""
+        : error instanceof Error ? (error.stack || error.message) : String(error);
+    const line = `${new Date().toISOString()} ${message}${detail ? " " + detail : ""} (details: ${fatalLogPath})\n`;
+
+    // Synchronous writes: process.exit() can discard buffered console output when stdout is a pipe,
+    // which is what a debugger launch looks like. The log file survives the terminal closing.
+    try {
+        fs.writeSync(2, line);
+    } catch {
+        // stderr unavailable; the log file below is the fallback
+    }
+    try {
+        fs.appendFileSync(fatalLogPath, line);
+    } catch {
+        // best effort only
+    }
     process.exit(1);
 }
 
@@ -135,12 +156,11 @@ const server = app.listen(config.port, () => {
 
 server.on("error", (error: NodeJS.ErrnoException) => {
     if (error.code === "EADDRINUSE") {
-        console.error(
+        exitOnFatalError(
             `Port ${config.port} is already in use. Stop the other instance (an earlier debug session or 'npm start') ` +
             "or start with the PORT environment variable set to a free port."
         );
     } else {
-        console.error("Server failed to start:", error);
+        exitOnFatalError("Server failed to start:", error);
     }
-    process.exit(1);
 });
