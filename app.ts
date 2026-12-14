@@ -126,24 +126,31 @@ app.get("/menu/:id", (req, res) => {
 
 const fatalLogPath = path.join(os.tmpdir(), "at11-fatal.log");
 
+function appendFatalLog(line: string): void {
+    try {
+        fs.appendFileSync(fatalLogPath, `${new Date().toISOString()} ${line}\n`);
+    } catch {
+        // best effort only
+    }
+}
+
+appendFatalLog(`startup pid=${process.pid} cwd=${process.cwd()} node=${process.version}`);
+process.on("exit", code => appendFatalLog(`exit code=${code}`));
+
 function exitOnFatalError(message: string, error?: unknown): void {
     const detail = error === undefined
         ? ""
         : error instanceof Error ? (error.stack || error.message) : String(error);
-    const line = `${new Date().toISOString()} ${message}${detail ? " " + detail : ""} (details: ${fatalLogPath})\n`;
+    const line = `${message}${detail ? " " + detail : ""} (details: ${fatalLogPath})`;
 
     // Synchronous writes: process.exit() can discard buffered console output when stdout is a pipe,
     // which is what a debugger launch looks like. The log file survives the terminal closing.
     try {
-        fs.writeSync(2, line);
+        fs.writeSync(2, `${new Date().toISOString()} ${line}\n`);
     } catch {
         // stderr unavailable; the log file below is the fallback
     }
-    try {
-        fs.appendFileSync(fatalLogPath, line);
-    } catch {
-        // best effort only
-    }
+    appendFatalLog(line);
     process.exit(1);
 }
 
