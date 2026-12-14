@@ -244,5 +244,37 @@ Polievka 1: Zeleninová s písmenkami
       expect(items.some((item) => item.isSoup && item.text.includes("Kačací vývar"))).to.equal(true);
       expect(items.some((item) => !item.isSoup && item.text.includes("Zapekané kuracie prsia"))).to.equal(true);
     });
+
+    it("parses Monday when OCR mangles the weekday and the week range uses an em dash", () => {
+      const date = new Date(2026, 11, 14);
+      const ocrText = `
+14. — 18. DECEMBRA 2026
+„TÝŽDŇOVÝ ŠPECIÁL - každý deň
+S: mv kokosová polievka s mäsovými taštičkami,
+„v čerstvým koriandrom a čiernym sezamom (3,6,9,11)
+S PONDELOB NÁ december ———————
+P1 Poctivý hovädzí vývar s mrveničkou (1)
+P2 - Hrachová polievka so zemiakmi a mrkvou
+1 Dozlatista vyprážaný morčací rezeň, jemné zemiakové pyré (1,3,7)
+2 Dusené hovädzie kocky na zelenom hrášku, ryža (1)
+3 Kuracie mäso na spôsob garam masala, zeleninový bulgur (1)
+4 Cestoviny s pestom, grilovanou zeleninou, parmezánom a poľníčkom (1,3,7)
+EX Tortilla s trhaným hovädzím mäsom na mexický spôsob, pečené baby zemiaky, čedarový
+topping (1,7)
+UTOROK 15. december —
+P1 Číra zeleninová polievka s kelom
+`;
+
+      const items = extractMenuFromText(ocrText, date);
+      const soups = items.filter((item) => item.isSoup).map((item) => item.text);
+      const mains = items.filter((item) => !item.isSoup).map((item) => item.text);
+
+      expect(soups).to.include("Poctivý hovädzí vývar s mrveničkou");
+      expect(soups).to.include("Hrachová polievka so zemiakmi a mrkvou");
+      expect(mains.some((text) => text.startsWith("Dozlatista vyprážaný morčací rezeň"))).to.equal(true);
+      expect(mains.some((text) => text.startsWith("Dusené hovädzie kocky"))).to.equal(true);
+      expect(mains.some((text) => text.startsWith("Tortilla") && text.includes("čedarový topping"))).to.equal(true);
+      expect(items.some((item) => item.text.includes("Číra zeleninová"))).to.equal(false);
+    });
   });
 });

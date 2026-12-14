@@ -10,8 +10,14 @@ import "../parserUtil";
 
 const DAY_NAMES = ["Pondelok", "Utorok", "Streda", "Stvrtok", "\u0160tvrtok", "Piatok"];
 const DAY_HEADER_REGEX = new RegExp(`^(?:${DAY_NAMES.join("|")})\\b`, "i");
+const WEEKDAY_NAMES = ["pondelok", "utorok", "streda", "stvrtok", "piatok"];
+const WEEKDAY_INDEX = new Map(WEEKDAY_NAMES.map((name, index) => [name, index]));
+const MONTH_NAME_PATTERN = /\b(?:janu[aá]r|febru[aá]r|marec|apr[ií]l|m[aá]j|j[uú]n|j[uú]l|august|september|okt[oó]ber|november|december)\b/i;
+const WEEK_RANGE_PATTERN = /\b(\d{1,2})\s*\.\s*[-\u2013\u2014]\s*(\d{1,2})\s*\.\s*([A-Za-z\u00C0-\u017F]+)\s+(\d{4})/gi;
 const LETTER_PATTERN = /[A-Za-z\u00C0-\u017F]/u;
 const LOWERCASE_WORD_PATTERN = /[a-z\u00C0-\u017F]/u;
+const CONSONANT_END_PATTERN = /[bcčdďfghjklĺľmnňpqrŕsštťvwxzž]$/iu;
+const SINGLE_LETTER_PREPOSITIONS = new Set(["a", "i", "k", "o", "s", "u", "v", "z"]);
 
 function normalizeDishText(str: string): string {
   if (!str) {
@@ -107,9 +113,147 @@ function extractWeeklySpecial(rawText: string): string {
   return "";
 }
 
+interface DayHeader {
+  dayIndex: number;
+  start: number;
+  end: number;
+}
+
+function stripDiacritics(value: string): string {
+  return value.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+}
+
+function editDistance(a: string, b: string): number {
+  const rows = a.length + 1;
+  const cols = b.length + 1;
+  const distances: number[] = Array.from({ length: cols }, (_, index) => index);
+
+  for (let row = 1; row < rows; row++) {
+    let previous = distances[0];
+    distances[0] = row;
+    for (let col = 1; col < cols; col++) {
+      const current = distances[col];
+      distances[col] = Math.min(
+        distances[col] + 1,
+        distances[col - 1] + 1,
+        previous + (a[row - 1] === b[col - 1] ? 0 : 1)
+      );
+      previous = current;
+    }
+  }
+
+  return distances[cols - 1];
+}
+
+function matchWeekdayIndex(token: string): number {
+  const normalized = stripDiacritics(token).toLowerCase().replace(/[^a-z]/g, "");
+  if (normalized.length < 4) {
+    return -1;
+  }
+
+  let bestIndex = -1;
+  let bestDistance = Number.POSITIVE_INFINITY;
+  WEEKDAY_NAMES.forEach((name, index) => {
+    const distance = editDistance(normalized, name);
+    if (distance < bestDistance) {
+      bestDistance = distance;
+      bestIndex = index;
+    }
+  });
+
+  const threshold = normalized.length >= 8 ? 3 : 2;
+  return bestDistance <= threshold ? bestIndex : -1;
+}
+
+function collectDayHeaders(rawText: string): DayHeader[] {
+  const headers: DayHeader[] = [];
+  const linePattern = /[^\r\n]+/g;
+  let match: RegExpExecArray | null;
+
+  while ((match = linePattern.exec(rawText)) !== null) {
+    const line = match[0];
+    const tokens = Array.from(line.matchAll(/\S+/g)).slice(0, 3);
+    let dayIndex = -1;
+    let dayTokenEnd = -1;
+
+    for (let i = 0; i < tokens.length; i++) {
+      const token = tokens[i][0];
+      const index = matchWeekdayIndex(token);
+      if (index < 0) {
+        continue;
+      }
+
+      const precedingTokens = tokens.slice(0, i).map((tokenMatch) => tokenMatch[0]);
+      if (precedingTokens.some((preceding) => /[A-Za-z\u00C0-\u017F]{3,}/u.test(preceding))) {
+        break;
+      }
+
+      dayIndex = index;
+      dayTokenEnd = (tokens[i].index ?? 0) + token.length;
+      break;
+    }
+
+    if (dayIndex < 0) {
+      continue;
+    }
+
+    const restOfLine = line.slice(dayTokenEnd);
+    const looksLikeHeader =
+      MONTH_NAME_PATTERN.test(line) ||
+      /\d/.test(restOfLine) ||
+      line.trim().length <= 25;
+    if (!looksLikeHeader) {
+      continue;
+    }
+
+    headers.push({ dayIndex, start: match.index, end: match.index + line.length });
+  }
+
+  return headers;
+}
+
+function weekRangeContainsDate(rawText: string, date: Date): boolean {
+  const month = stripDiacritics(format(date, "LLLL", { locale: sk })).toLowerCase();
+  const year = date.getFullYear();
+  const day = date.getDate();
+  const pattern = new RegExp(WEEK_RANGE_PATTERN.source, "gi");
+  let match: RegExpExecArray | null;
+
+  while ((match = pattern.exec(rawText)) !== null) {
+    const from = Number(match[1]);
+    const to = Number(match[2]);
+    const rangeMonth = stripDiacritics(match[3]).toLowerCase();
+    const rangeYear = Number(match[4]);
+
+    if (
+      rangeYear === year &&
+      rangeMonth.startsWith(month.slice(0, 4)) &&
+      day >= from &&
+      day <= to
+    ) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
 function findDaySection(rawText: string, date: Date): string {
   const dayNum = date.getDate();
   const dayName = format(date, "EEEE", { locale: sk });
+  const targetDayIndex = WEEKDAY_INDEX.get(stripDiacritics(dayName).toLowerCase());
+
+  if (targetDayIndex !== undefined && weekRangeContainsDate(rawText, date)) {
+    const headers = collectDayHeaders(rawText);
+    const targetHeader = headers.find((header) => header.dayIndex === targetDayIndex);
+
+    if (targetHeader) {
+      const nextHeader = headers.find((header) => header.start > targetHeader.start);
+      const endIdx = nextHeader ? nextHeader.start : rawText.length;
+      return rawText.slice(targetHeader.end, endIdx);
+    }
+  }
+
   const dayRegex = new RegExp(
     `(${DAY_NAMES.join("|")})\\s*[^\\d\\r\\n]{0,8}\\s*${dayNum}\\s*[.\\u0022'’‘]?\\s*[A-Za-z\\u00C0-\\u017F]+`,
     "i"
@@ -117,7 +261,7 @@ function findDaySection(rawText: string, date: Date): string {
   const dateOnlyRegex = new RegExp(`\\b${dayNum}\\s*[.\\u0022'’‘]\\s*[A-Za-z\\u00C0-\\u017F]+`, "i");
   let dayMatch = dayRegex.exec(rawText) ?? dateOnlyRegex.exec(rawText);
   if (!dayMatch) {
-    const week = rawText.match(/\b(\d{1,2})\s*\.\s*[-–]\s*(\d{1,2})\s*\.\s*([A-Za-z\u00C0-\u017F]+)\s+(\d{4})/i);
+    const week = rawText.match(/\b(\d{1,2})\s*\.\s*[-\u2013\u2014]\s*(\d{1,2})\s*\.\s*([A-Za-z\u00C0-\u017F]+)\s+(\d{4})/i);
     const month = format(date, "LLLL", { locale: sk }).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
     const weekMonth = week?.[3].normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
     if (week && weekMonth?.startsWith(month.slice(0, 4)) && Number(week[4]) === date.getFullYear()
@@ -179,7 +323,7 @@ function normalizeDaySection(daySection: string): string {
     .replace(/\b(?:F?EXK[^\s:]{0,10}|Exklusiv|Exktusiv)\s*:/giu, "\nExklusiv: ")
     .replace(/\)\s+(?=[A-Z\u00C0-\u017F])/gu, ")\n")
     .replace(/[?!]\s*(?=[A-Z\u00C0-\u017F])/gu, "\n")
-    .replace(/\s+(?=(?:Polievka|Rolievka|MENU|Exklusiv)\b)/giu, "\n")
+    .replace(/\s+(?=(?:Polievka|Rolievka|MENU|Exklusiv)\b)/gu, "\n")
     .split(/\r?\n/)
     .map((line) => line
       .replace(/[\u201C\u201D\u201E"]/g, "")
@@ -384,8 +528,10 @@ function parseMains(daySection: string): IMenuItem[] {
 
       const continuation = cleanupStandaloneText(line);
       if (currentMain && continuation && LOWERCASE_WORD_PATTERN.test(continuation)) {
+        const lastWord = currentMain.text.split(/\s+/).pop() ?? "";
         const joinsBrokenWord =
-          /[A-Za-z\u00C0-\u017F]$/u.test(currentMain.text) &&
+          CONSONANT_END_PATTERN.test(lastWord) &&
+          !SINGLE_LETTER_PREPOSITIONS.has(lastWord.toLocaleLowerCase("sk")) &&
           /^[a-z\u00C0-\u017F]{2,}/u.test(continuation);
         currentMain.text += joinsBrokenWord ? continuation : ` ${continuation}`;
       }
