@@ -52,10 +52,14 @@ export class BrasserieLaMarine extends Sme implements IParser {
 
     private normalizeItem(item: IMenuItem): IMenuItem {
         const parsed = parsePrice(item.text);
+        const text = parsed.text
+            .removeAlergens()
+            .removeMetrics()
+            .normalizeWhitespace();
 
         return {
             ...item,
-            text: parsed.text.normalizeWhitespace(),
+            text,
             price: Number.isNaN(parsed.price) ? item.price : parsed.price
         };
     }

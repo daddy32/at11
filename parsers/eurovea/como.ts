@@ -88,6 +88,7 @@ export class Como implements IParser {
                 .normalizeWhitespace()
                 .removeAlergens()
                 .removeMetrics()
+                .replace(/\s*\(samostatne\)\s*/gi, " ")
                 .replace(/[, ]+$/, "")
                 .toLocaleLowerCase("sk")
                 .capitalizeFirstLetter();

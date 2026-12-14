@@ -61,18 +61,32 @@ String.prototype.correctCommaSpacing = function() {
 };
 
 String.prototype.removeMetrics = function() {
-    return this.replace(/\s*\(?(?:\d+\/)?( ?\d[\doO\s]*)+ *(?:[,.]\d[\doO]*)? *[lLgG]+\)?\.?\s*/g, " ").trim();
+    return this
+        // Remove paired metrics such as "450 g / 130 g" or "0,25 l / 0,5 l".
+        .replace(/\s*\d+(?:[.,]\d+)?\s*(?:kg|g|ml|l|dl|cl)\s*\/\s*\d+(?:[.,]\d+)?\s*(?:kg|g|ml|l|dl|cl)\s*/gi, " ")
+        .replace(/\s*\(?(?:\d+\/)?( ?\d[\doO\s]*)+ *(?:[,.]\d[\doO]*)? *[lLgG]+\)?\.?\s*/g, " ")
+        .trim();
 };
 
 String.prototype.removeAlergens = function() {
-    // Remove trailing allergens and common OCR artifacts like 1:, 1-, diod], etc.
+    // Remove allergen codes anywhere in the text and common OCR artifacts like 1:, 1-, diod].
     return this
+        // Remove bracketed allergen codes, e.g. "(1, 3, 9)", "(A: 1,3,7)", "[* 1, 7, 9]".
+        .replace(/\s*\(\s*(?:A(?:lerg[eé]ny?)?\s*[:-]?\s*)?\d{1,2}(?:\s*,\s*\d{1,2})*\s*\)/gi, "")
+        .replace(/\s*\[\s*\*?\s*\d{1,2}(?:\s*,\s*\d{1,2})*\s*\]/g, "")
+        // Remove slash-delimited allergen codes, e.g. "/1,7,11/", "/A9/", "/A: 1,3,7/".
+        .replace(/\s*\/\s*(?:A(?:lerg[eé]ny?)?\s*[:-]?\s*)?\d{1,2}(?:\s*,\s*\d{1,2})*\s*\/\s*/gi, "")
+        .replace(/\s*\/\s*A(?:lerg[eé]ny?)?\s*\/?\s*$/gi, "")
+        // Remove trailing allergen codes with an optional marker, e.g. "A 1,3,7", "A: 1,3,7".
+        .replace(/\s*\bA(?:lerg[eé]ny?)?\s*[:-]?\s*\d{1,2}(?:\s*[,.]\s*\d{1,2})+\s*$/gi, "")
+        // Remove trailing allergen lists, e.g. "1,3,7" or "1.3.7".
+        .replace(/\s*\d{1,2}(?:\s*[,.]\s*\d{1,2})+\s*$/g, "")
+        // Remove trailing slash-terminated allergen lists, e.g. "1,3/" or "6/".
+        .replace(/\s*\d{1,2}(?:\s*[,.]\s*\d{1,2})*\s*\/\s*$/g, "")
         // Remove trailing patterns like 1:, 1-, 1:5, 1-37, 1.34, 1.3.1.9, etc.
-        .replace(/\s*\d{1,2}([:,-.]\d+)*\s*$/g, "")
-        .replace(/\s*\d{1,2}[:-]\s*$/g, "") // Remove trailing "1:" or "1-"
-        .replace(/\d{1,2}(?:[.,]\d{1,2})*\s*\/\s*$/g, "") // Remove trailing "1,3/" or "6/" even when glued
-        .replace(/\b[A-Za-z]+\]/g, "")       // Remove any word ending with ] (e.g. "diod]")
-        .replace(/\s*[A\s(\d,)]+$|\/[A-Z0-9,\s]+\/{0,1}/g, ""); // Original logic
+        .replace(/\s*\d{1,2}(?:[:,-.]\d+)*\s*$/g, "")
+        .replace(/\b[A-Za-z]+\]\s*/g, "") // Remove any word ending with ] (e.g. "diod]")
+        .trim();
 };
 
 String.prototype.capitalizeFirstLetter = function() {
