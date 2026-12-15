@@ -35,12 +35,65 @@ function normalizeWeekday(day: string): string {
     return day.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 }
 
+const DAY_TOKEN_PREFIXES = ["pon", "uto", "utr", "str", "stv", "pia"];
+// The mangled weekday name is the first word of the header line; anchoring on
+// the line start avoids matching dish lines that merely contain a day-like
+// fragment (e.g. "str" inside "Zeleninová").
+const DAY_START_REGEX = new RegExp(
+    `^\\s*[|„\"']*(?:${DAY_TOKEN_PREFIXES.join("|")})[a-záäčďéíĺľňóôŕšťúýž]{1,9}\\b`,
+    "iu"
+);
+const MONTH_PREFIXES = ["jan", "feb", "mar", "apr", "maj", "jun", "jul", "aug", "sep", "okt", "nov", "dec"];
+
+function looksLikeDayHeaderLine(line: string): boolean {
+    if (!DAY_START_REGEX.test(line)) {
+        return false;
+    }
+
+    const normalized = normalizeWeekday(line);
+    return MONTH_PREFIXES.some(prefix => new RegExp(`\\b${prefix}`, "u").test(normalized)) ||
+        /\d/.test(normalized);
+}
+
+function looksLikeJunkLine(line: string): boolean {
+    const letters = (line.match(/\p{L}/gu) ?? []).length;
+    if (letters === 0) {
+        return true;
+    }
+
+    const words = line.split(/\s+/).filter(word => /\p{L}/u.test(word));
+    if (words.length < 5) {
+        return false;
+    }
+
+    // OCR noise is dominated by all-uppercase fragments (e.g. "SINREDASI SB
+    // dec en Ena EE VN Oms SEN NOE ONY EN v"), unlike real dish lines.
+    const uppercaseWords = words.filter(word => /\p{Lu}/u.test(word) && !/\p{Ll}/u.test(word));
+    const lowercaseLetters = (line.match(/\p{Ll}/gu) ?? []).length;
+
+    return uppercaseWords.length >= 4 ||
+        (letters >= 20 && lowercaseLetters / letters < 0.1);
+}
+
+// A mangled day header: mostly-uppercase noise that still contains a month
+// fragment or a date-like token, e.g. "SINREDASI SB dec en Ena EE VN Oms".
+function looksLikeJunkHeaderLine(line: string): boolean {
+    if (!looksLikeJunkLine(line)) {
+        return false;
+    }
+
+    const normalized = normalizeWeekday(line);
+    return MONTH_PREFIXES.some(prefix => new RegExp(`\\b${prefix}`, "u").test(normalized)) ||
+        /\b\d{1,2}\s*[./]\s*\d{0,2}/.test(normalized);
+}
+
 function normalizeDishText(str: string): string {
     if (!str) {
         return "";
     }
 
     return str
+        .replace(/^[\s\p{P}\p{S}]+/u, "")
         .replace(/["]+$/g, "")
         .replace(/\s+a$/g, "")
         .replace(/^\p{Lu}\p{Ll}{0,2}\s+(?=\p{Lu}\p{Ll}{2,})/u, "")
@@ -74,12 +127,34 @@ function findDaySection(rawText: string, date: Date): string {
         ? new RegExp(`(?:${expectedDayVariants.join("|")})\\b`, "iu").exec(rawText)
         : null;
 
-    if (!dayMatch && !weekdayOnlyMatch) {
+    // OCR often mangles both the weekday name and the date digits in the day
+    // header. Fall back to the day index inside the printed week range: the
+    // header line carries a mangled day name that still starts with the
+    // weekday's first letters, and the sheet's week order matches it.
+    let fallbackStartIdx: number | undefined;
+    if (!dayMatch && !weekdayOnlyMatch && isDateInPrintedWeekRange(rawText, date)) {
+        const targetDayIndex = date.getDay() - 1; // 0 = Monday, matches DAY_NAMES order
+        const lines = rawText.split(/\r?\n/);
+        let offset = 0;
+        for (const line of lines) {
+            if (looksLikeDayHeaderLine(line)) {
+                const normalizedLine = normalizeWeekday(line);
+                const headerDayIndex = DAY_NAMES.findIndex(day => normalizedLine.startsWith(normalizeWeekday(day).slice(0, 3)));
+                if (headerDayIndex >= 0 && headerDayIndex === targetDayIndex) {
+                    fallbackStartIdx = offset;
+                    break;
+                }
+            }
+            offset += line.length + 1;
+        }
+    }
+
+    if (fallbackStartIdx === undefined && !dayMatch && !weekdayOnlyMatch) {
         console.error(`[FajneJedloTower parser] Day section not found in OCR for ${format(date, "yyyy-MM-dd")} (${dayName}).`);
         return "";
     }
 
-    const startIdx = dayMatch?.index ?? weekdayOnlyMatch?.index ?? 0;
+    const startIdx = dayMatch?.index ?? weekdayOnlyMatch?.index ?? fallbackStartIdx ?? 0;
     const matchedDay = dayMatch?.[1] ?? weekdayOnlyMatch?.[0];
     let endIdx = rawText.length;
 
@@ -109,6 +184,19 @@ function findDaySection(rawText: string, date: Date): string {
         endIdx = Math.min(endIdx, startIdx + 1 + nextDateMatch.index);
     }
 
+    // No boundary detector may fire on mangled OCR headers (e.g. the next day's
+    // header recognized as noise). Always cut the section at the next header-like
+    // or junk-header-like line so the following day's items do not leak in.
+    const lines = rawText.slice(startIdx + 1).split(/\r?\n/);
+    let offset = 0;
+    for (const line of lines) {
+        if (offset > 0 && (looksLikeDayHeaderLine(line) || looksLikeJunkHeaderLine(line))) {
+            endIdx = Math.min(endIdx, startIdx + 1 + offset);
+            break;
+        }
+        offset += line.length + 1;
+    }
+
     return rawText.slice(startIdx, endIdx);
 }
 
@@ -116,7 +204,10 @@ function normalizeLine(line: string): string {
     return line
         .replace(/^P([12])\s*[:>.]?\s*/i, "Polievka $1: ")
         .replace(/^(?:LH|L1|I1)\s+/i, "MENU 1: ")
-        .replace(/^([2-4])\s*[:.)]?\s*(?=\p{Lu})/u, "MENU $1: ")
+        .replace(/^([1-4])\s*[:.)]?\s*(?=\p{Lu})/u, "MENU $1: ")
+        .replace(/^([1-4])(?=\p{Lu})/u, "MENU $1: ")
+        // OCR frequently reads the "3:" menu label as "S:" or a stray "S ".
+        .replace(/^S\s*[:.]?\s+(?=\p{Lu}\p{Ll})/u, "MENU 3: ")
         .replace(/^EX\s*[:>.]?\s*/i, "Exklusiv: ")
         .replace(/[\u201C\u201D\u201E"]/g, "")
         .replace(/\bRolievka\b/gi, "Polievka")
@@ -252,6 +343,10 @@ export function extractTowerMenuFromText(text: string, date: Date): IMenuItem[] 
             if (/^(Pondelok|Utorok|Streda|Stvrtok|Štvrtok|Piatok)\b/i.test(line)) {
                 currentMain = finalizeItem(currentMain, items);
                 currentKind = undefined;
+                return;
+            }
+
+            if (looksLikeJunkLine(line)) {
                 return;
             }
 
