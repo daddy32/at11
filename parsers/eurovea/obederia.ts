@@ -17,7 +17,7 @@ export class Obederia extends Menucka implements IParser {
             return undefined;
         }
 
-        const isSoup = /polievka|krém|vývar|demikát/i.test(item.text);
+        const isSoup = /\b(polievka|krém|krémová|vývar|demikát)\b/i.test(item.text);
         const text = item.text
             .replace(/^Polievka:\s*/i, "")
             .replace(/^Jedlo\s*\d+\s*:\s*/i, "")

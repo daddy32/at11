@@ -78,7 +78,10 @@ String.prototype.removeAlergens = function() {
         .replace(/\s*\/\s*(?:A(?:lerg[eé]ny?)?\s*[:-]?\s*)?\d{1,2}(?:\s*,\s*\d{1,2})*\s*\/\s*/gi, "")
         .replace(/\s*\/\s*A(?:lerg[eé]ny?)?\s*\/?\s*$/gi, "")
         // Remove trailing allergen codes with an optional marker, e.g. "A 1,3,7", "A: 1,3,7".
-        .replace(/\s*\bA(?:lerg[eé]ny?)?\s*[:-]?\s*\d{1,2}(?:\s*[,.]\s*\d{1,2})+\s*$/gi, "")
+        // The optional A marker must start at the beginning or follow whitespace -
+        // otherwise it matches the final "a" of Slovak words like "knedľa 1,12"
+        // (ľ is not a word char in JS regex, so \b does not protect it).
+        .replace(/(?:^|(?<=\s))A(?:lerg[eé]ny?)?\s*[:-]?\s*\d{1,2}(?:\s*[,.]\s*\d{1,2})+\s*$/gi, "")
         // Remove trailing allergen lists, e.g. "1,3,7" or "1.3.7".
         .replace(/\s*\d{1,2}(?:\s*[,.]\s*\d{1,2})+\s*$/g, "")
         // Remove trailing slash-terminated allergen lists, e.g. "1,3/" or "6/".
